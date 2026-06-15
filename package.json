@@ -10,6 +10,8 @@
     "export": "next export"
   },
   "dependencies": {
+    "@serwist/sw": "^9.5.11",
+    "@yudiel/react-qr-scanner": "^2.6.0",
     "axios": "^1.14.0",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
