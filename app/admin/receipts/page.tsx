@@ -16,9 +16,16 @@ const ReportsPage = () => {
     const { loading, syncing, stats, syncAndLoadData, loadFromIndexedDB } = useReceiptsData();
     const [isClaimModalOpen, setIsClaimModalOpen] = useState(false);
     const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
-    const [modalConfig, setModalConfig] = useState({ isOpen: false, title: "", type: "fully_paid" as any, data: [] as StudentWithBalance[] });
+    const [modalConfig, setModalConfig] = useState({ 
+        isOpen: false, 
+        title: "", 
+        type: "fully_paid" as "fully_paid" | "zero_payment", 
+        data: [] as StudentWithBalance[] 
+    });
 
     const handleBulkExport = async () => {
+        if (!stats.pendingExportData || stats.pendingExportData.length === 0) return;
+
         const claims = stats.pendingExportData.map(s => ({
             id: s.filing_id!,
             full_name: s.full_name,
@@ -27,13 +34,27 @@ const ReportsPage = () => {
             payments: s.payments
         }));
 
+        // 1. Generate the physical downloadable file format outputs
         generateFullyPaidReceipts(claims);
 
         try {
-            await db.receipt_claims.where('id').anyOf(claims.map(c => c.id)).modify({ is_exported: true });
-            localStorage.setItem('last_exported_count', (stats.totalExported + claims.length).toString());
-            loadFromIndexedDB();
-        } catch (err) { console.error(err); }
+            // FIXED: Switched from broken collection .modify() to robust Dexie bulkUpdate
+            const updatePayload = claims.map(c => ({
+                key: c.id,
+                changes: { is_exported: true }
+            }));
+
+            await db.receipt_claims.bulkUpdate(updatePayload);
+
+            // 2. Keep historical counters mapped securely
+            const currentSavedCount = Number(localStorage.getItem('last_exported_count') || 0);
+            localStorage.setItem('last_exported_count', (currentSavedCount + claims.length).toString());
+            
+            // 3. Reactively refresh hook memory state structures
+            await loadFromIndexedDB();
+        } catch (err) { 
+            console.error("Bulk export IndexedDB modification write crashed:", err); 
+        }
     };
 
     return (
@@ -44,7 +65,10 @@ const ReportsPage = () => {
                     <p className="text-gray-600">Manage Graduation Fee Receipts & Claims</p>
                 </div>
                 <div className="flex items-center gap-3">
-                    <button onClick={() => setIsClaimModalOpen(true)} className="flex items-center gap-2 border-2 border-green-600 text-green-600 px-5 py-2 rounded-xl font-bold hover:bg-green-50 transition-all">
+                    <button 
+                        onClick={() => setIsClaimModalOpen(true)} 
+                        className="flex items-center gap-2 border-2 border-green-600 text-green-600 px-5 py-2 rounded-xl font-bold hover:bg-green-50 transition-all"
+                    >
                         <CheckCircle2 size={18} /> Claim Receipt
                     </button>
                     <div className={`flex items-center gap-2 text-xs font-mono px-3 py-1 rounded-full ${syncing ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'}`}>
@@ -56,7 +80,7 @@ const ReportsPage = () => {
 
             <StatsCards 
                 stats={stats} 
-                onCardClick={(title: string, type: any, data: any) => setModalConfig({ isOpen: true, title, type, data })}
+                onCardClick={(title, type, data) => setModalConfig({ isOpen: true, title, type, data })}
                 onHistoryClick={() => setIsHistoryModalOpen(true)}
             />
 
@@ -70,7 +94,11 @@ const ReportsPage = () => {
                             <p className="text-sm text-slate-500">Force update local cache.</p>
                         </div>
                     </div>
-                    <button onClick={syncAndLoadData} className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-indigo-700">
+                    <button 
+                        onClick={syncAndLoadData} 
+                        disabled={syncing}
+                        className="bg-indigo-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-indigo-700 disabled:opacity-50"
+                    >
                         Sync Now
                     </button>
                 </div>
@@ -79,19 +107,32 @@ const ReportsPage = () => {
                 <button 
                     onClick={handleBulkExport}
                     disabled={stats.pendingExportCount === 0 || loading}
-                    className="bg-white p-6 rounded-xl border-2 border-red-200 text-slate-600 flex items-center gap-4 hover:border-red-400 transition-all disabled:opacity-50"
+                    className="bg-white p-6 rounded-xl border-2 border-red-200 text-slate-600 flex items-center gap-4 hover:border-red-400 transition-all disabled:opacity-50 text-left disabled:cursor-not-allowed"
                 >
                     <div className="p-3 bg-red-50 text-red-600 rounded-lg"><FileDown size={24} /></div>
-                    <div className="text-left">
-                        <h3 className="font-bold">Bulk Official Receipts</h3>
+                    <div>
+                        <h3 className="font-bold text-gray-900">Bulk Official Receipts</h3>
                         <p className="text-sm text-gray-500">Export {stats.pendingExportCount} unprinted receipts.</p>
                     </div>
                 </button>
             </div>
 
-            <StudentModal isOpen={modalConfig.isOpen} onClose={() => setModalConfig({...modalConfig, isOpen: false})} title={modalConfig.title} type={modalConfig.type} students={modalConfig.data} />
-            <ClaimModal isOpen={isClaimModalOpen} onClose={() => setIsClaimModalOpen(false)} onClaimSuccess={loadFromIndexedDB} />
-            <ClaimedReceiptsModal isOpen={isHistoryModalOpen} onClose={() => setIsHistoryModalOpen(false)} />
+            <StudentModal 
+                isOpen={modalConfig.isOpen} 
+                onClose={() => setModalConfig(prev => ({ ...prev, isOpen: false }))} 
+                title={modalConfig.title} 
+                type={modalConfig.type} 
+                students={modalConfig.data} 
+            />
+            <ClaimModal 
+                isOpen={isClaimModalOpen} 
+                onClose={() => setIsClaimModalOpen(false)} 
+                onClaimSuccess={loadFromIndexedDB} 
+            />
+            <ClaimedReceiptsModal 
+                isOpen={isHistoryModalOpen} 
+                onClose={() => setIsHistoryModalOpen(false)} 
+            />
         </div>
     );
 };
