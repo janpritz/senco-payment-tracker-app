@@ -45,13 +45,13 @@ export const useReceiptsData = () => {
 
             setStudentsWithHistory(enrichedData);
         } catch (error) {
-            console.error("Local load failed:", error);
+            console.error("Local database fetch loading failed:", error);
         } finally {
             setLoading(false);
         }
     }, []);
 
-    const syncAndLoadData = async () => {
+    const syncAndLoadData = useCallback(async () => {
         setSyncing(true);
         try {
             const response = await api.get('/admin/receipts/sync');
@@ -66,52 +66,37 @@ export const useReceiptsData = () => {
             await loadFromIndexedDB();
             localStorage.setItem(SYNC_KEY, "true");
         } catch (error) {
-            console.error("Sync failed:", error);
+            console.error("Manual system cloud sync initialization failed:", error);
         } finally {
             setSyncing(false);
         }
-    };
+    }, [loadFromIndexedDB]);
 
-    // Polling Logic
+    // Polling System Integration
     useEffect(() => {
         const checkUpdates = async () => {
             try {
-                // Destructure data directly as the number from the response
                 const { data: totalExportedCount } = await api.get<number>('/admin/receipts/check-exports');
-
-                //console.log("Polled total exported count:", totalExportedCount);
-
-                // Get last count from localStorage
                 const savedCount = Number(localStorage.getItem('last_exported_count') || 0);
 
-                // Compare the raw number directly
-                if (totalExportedCount > savedCount || totalExportedCount === 0) {
-                    //console.log(`Syncing: Server (${totalExportedCount}) > Local (${savedCount})`);
-
-                    // Fetch full sync data
+                if (totalExportedCount !== savedCount) {
                     const response = await api.get('/admin/receipts/sync');
                     const { receipt_claims } = response.data;
 
-                    // Update IndexedDB
                     await db.receipt_claims.bulkPut(receipt_claims.map(formatClaimForDexie));
-
-                    // Update LocalStorage with the new total
                     localStorage.setItem('last_exported_count', totalExportedCount.toString());
 
-                    // Update UI state
                     setExportStats({
                         count: totalExportedCount,
-                        hasNew: true
+                        hasNew: totalExportedCount > savedCount
                     });
 
-                    // Trigger the local refresh
-                    loadFromIndexedDB();
+                    await loadFromIndexedDB();
                 } else {
-                    // Just keep the count in sync without triggering a "New" alert
                     setExportStats(prev => ({ ...prev, count: totalExportedCount }));
                 }
             } catch (err) {
-                console.error("Poll error:", err);
+                console.error("Automated check background interface poll error:", err);
             }
         };
 
@@ -119,11 +104,14 @@ export const useReceiptsData = () => {
         return () => clearInterval(interval);
     }, [loadFromIndexedDB]);
 
-    // Initial Sync
+    // Mount Cycle Control
     useEffect(() => {
-        if (!localStorage.getItem(SYNC_KEY)) syncAndLoadData();
-        else loadFromIndexedDB();
-    }, [loadFromIndexedDB]);
+        if (!localStorage.getItem(SYNC_KEY)) {
+            syncAndLoadData();
+        } else {
+            loadFromIndexedDB();
+        }
+    }, [loadFromIndexedDB, syncAndLoadData]);
 
     const stats = useMemo(() => {
         const fullyPaidData = studentsWithHistory.filter(s => s.remaining_balance <= 0);
@@ -142,5 +130,13 @@ export const useReceiptsData = () => {
         };
     }, [studentsWithHistory]);
 
-    return { studentsWithHistory, loading, syncing, exportStats, stats, syncAndLoadData, loadFromIndexedDB };
+    return { 
+        studentsWithHistory, 
+        loading, 
+        syncing, 
+        exportStats, 
+        stats, 
+        syncAndLoadData, 
+        loadFromIndexedDB 
+    };
 };
